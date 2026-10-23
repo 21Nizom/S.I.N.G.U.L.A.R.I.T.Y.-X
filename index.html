@@ -2,40 +2,43 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#000000">
+    <meta name="description" content="Интерактивный sci-fi визуализатор сингулярностей и гравитационных вихрей.">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="S.I.N.G.U.L.A.R.I.T.Y. X">
+    <meta property="og:description" content="Интерактивный sci-fi визуализатор сингулярностей и гравитационных вихрей.">
     <title>S.I.N.G.U.L.A.R.I.T.Y. X</title>
     <style>
         body { margin: 0; background: #000; overflow: hidden; font-family: 'Orbitron', sans-serif; cursor: none; }
-        canvas { display: block; }
+        canvas { display: block; touch-action: none; }
         #cursor {
             position: absolute; width: 35px; height: 35px; border: 1px solid var(--c);
             border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%);
-            transition: width 0.3s, height 0.3s, border-color 0.5s; z-index: 1000;
-            box-shadow: 0 0 25px var(--c);
+            transition: width 0.3s, height 0.3s, border-color 0.5s, opacity 0.3s; z-index: 1000;
+            box-shadow: 0 0 25px var(--c); opacity: 0;
         }
-        /* Улучшенный HUD для мобильных */
         .hud {
-            position: absolute; color: var(--c); font-size: 8px; letter-spacing: 2px;
-            pointer-events: none; opacity: 0.5; text-shadow: 0 0 5px var(--c);
+            position: absolute; color: var(--c); font-size: 10px; letter-spacing: 2px;
+            pointer-events: none; opacity: 0.7; text-shadow: 0 0 5px var(--c);
             text-transform: uppercase; transition: color 0.5s; z-index: 10;
         }
-        #ui-t { 
-            top: 40px; /* Увеличен отступ сверху для камер-вырезов */
-            width: 100%; text-align: center; font-size: 14px; letter-spacing: 8px; font-weight: 800;
+        #ui-t { top: 40px; width: 100%; text-align: center; font-size: 14px; letter-spacing: 8px; font-weight: 800; }
+        #ui-bl { bottom: 30px; left: 20px; border-left: 2px solid var(--c); padding-left: 10px; }
+        #ui-tr { top: 70px; right: 20px; text-align: right; }
+        #mode {
+            position: absolute; bottom: 30px; right: 20px; z-index: 20;
+            background: transparent; color: var(--c); border: 1px solid var(--c);
+            font: inherit; font-size: 10px; letter-spacing: 2px; padding: 8px 12px;
+            opacity: 0.7; cursor: none; transition: color 0.5s, border-color 0.5s;
         }
-        #ui-bl { 
-            bottom: 30px; left: 20px; border-left: 2px solid var(--c); padding-left: 10px; 
-        }
-        #ui-tr { 
-            top: 70px; right: 20px; text-align: right; /* Сдвинуто ниже основного заголовка */
-        }
-        
+        #mode:focus-visible { outline: 2px solid var(--c); outline-offset: 3px; }
         @media (max-width: 600px) {
             #ui-t { font-size: 11px; letter-spacing: 4px; top: 45px; }
-            #ui-tr { top: 80px; font-size: 7px; }
-            #ui-bl { font-size: 7px; bottom: 40px; }
+            #ui-tr { top: 80px; font-size: 9px; }
+            #ui-bl { font-size: 9px; bottom: 40px; }
+            #mode { bottom: 40px; font-size: 9px; }
         }
-
         .grid {
             position: absolute; width: 80px; height: 80px; border: 1px solid var(--c);
             opacity: 0.1; pointer-events: none; transition: all 0.5s; z-index: 1;
@@ -49,8 +52,9 @@
     <div id="g1" class="grid"></div>
     <div id="g2" class="grid"></div>
     <div id="ui-t" class="hud">S.I.N.G.U.L.A.R.I.T.Y. X</div>
-    <div id="ui-bl" class="hud">CORE: VORTEX v.5<br>STATUS: MAXIMUM<br>OS: HYPER_OPTIMIZED</div>
-    <div id="ui-tr" class="hud">THREAT: ZERO<br>VECTOR: STABLE</div>
+    <div id="ui-bl" class="hud"></div>
+    <div id="ui-tr" class="hud"></div>
+    <button id="mode" type="button" aria-label="Сменить режим (клавиша M)"></button>
     <div id="cursor"></div>
     <canvas id="canvas"></canvas>
 
@@ -58,25 +62,53 @@
         const canvas = document.getElementById('canvas');
         const ctx = canvas.getContext('2d');
         const cursor = document.getElementById('cursor');
-        
-        let width, height, particles = [];
-        let mouse = { x: -1000, y: -1000, active: false };
-        let colors = ['#00f2ff', '#ff0055', '#00ff66', '#7000ff'];
-        let colorIdx = 0;
-        let pulse = 0;
+        const hudBl = document.getElementById('ui-bl');
+        const hudTr = document.getElementById('ui-tr');
+        const modeBtn = document.getElementById('mode');
 
-        function init() {
-            width = canvas.width = window.innerWidth;
-            height = canvas.height = window.innerHeight;
-            particles = [];
-            for(let i = 0; i < 170; i++) particles.push(new Particle(i));
+        const colorsHex = ['#00f2ff', '#ff0055', '#00ff66', '#7000ff'];
+        const colorsRGB = [[0, 242, 255], [255, 0, 85], [0, 255, 102], [112, 0, 255]];
+        const cur = colorsRGB[0].slice();          // текущий цвет (плавно догоняет целевой)
+        let colorIdx = 0;
+
+        const MODES = ['VORTEX', 'REPEL', 'ATTRACT'];
+        let modeIdx = 0;
+
+        const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const motion = calm ? 0.35 : 1;
+        const LINK = 80, LINK2 = LINK * LINK;      // радиус связи между частицами
+        const MIN_COUNT = 120, MAX_COUNT = calm ? 200 : 700;
+
+        let width, height, dpr = 1, cols, rows, head, next;
+        const nextBuf = new Int32Array(MAX_COUNT);
+        let particles = [];
+        let ceiling = MAX_COUNT;                   // потолок, найденный автоподстройкой
+        let mouse = { x: -1000, y: -1000, active: false };
+        let lastInput = 0;
+        let cx = 0, cy = 0, pulse = 0, auto = true;
+        let waves = [];
+        let F = 1, EASE = 0.2, DECAY = 0.9;        // параметры кадра
+        let lastTime = performance.now(), fpsT = lastTime, frames = 0, fps = 0, hudT = 0;
+
+        function resize() {
+            dpr = Math.min(window.devicePixelRatio || 1, 2);
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = Math.round(width * dpr);
+            canvas.height = Math.round(height * dpr);
+            canvas.style.width = width + 'px';
+            canvas.style.height = height + 'px';
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, width, height);
+            cols = Math.ceil(width / LINK);
+            rows = Math.ceil(height / LINK);
+            head = new Int32Array(cols * rows);
+            next = nextBuf;
         }
 
         class Particle {
-            constructor(id) {
-                this.id = id;
-                this.reset();
-            }
+            constructor(id) { this.id = id; this.kx = 0; this.ky = 0; this.reset(); }
             reset() {
                 this.x = Math.random() * width;
                 this.y = Math.random() * height;
@@ -88,38 +120,62 @@
                 if (this.x < -100 || this.x > width + 100) this.x = cX;
                 if (this.y < -100 || this.y > height + 100) this.y = cY;
 
-                this.angle += mouse.active ? (this.id % 2 === 0 ? 0.06 : -0.06) : this.v;
-                let d = mouse.active ? (this.id % 2 === 0 ? 70 : 105) : this.dist;
-                
-                let targetX = cX + Math.cos(this.angle) * d;
-                let targetY = cY + Math.sin(this.angle) * d;
+                let spin = this.v, d = this.dist;
+                if (mouse.active) {
+                    const even = this.id % 2 === 0;
+                    if (modeIdx === 0)      { spin = even ? 0.06 : -0.06; d = even ? 70 : 105; }   // вихрь
+                    else if (modeIdx === 1) { spin = even ? 0.01 : -0.01; d = 200 + this.dist * 1.5; } // отталкивание
+                    else                    { spin = even ? 0.1 : -0.1;   d = even ? 25 : 45; }     // притяжение
+                }
+                this.angle += spin * F * motion;
 
-                this.x += (targetX - this.x) * 0.2;
-                this.y += (targetY - this.y) * 0.2;
-            }
-            draw() {
-                ctx.fillStyle = colors[colorIdx];
-                ctx.beginPath();
-                ctx.arc(this.x, this.y, 1.5, 0, Math.PI * 2);
-                ctx.fill();
+                const tx = cX + Math.cos(this.angle) * d;
+                const ty = cY + Math.sin(this.angle) * d;
+                this.x += (tx - this.x) * EASE + this.kx * F;
+                this.y += (ty - this.y) * EASE + this.ky * F;
+                this.kx *= DECAY; this.ky *= DECAY;
             }
         }
 
+        function setCount(n) {
+            n = Math.max(MIN_COUNT, Math.min(MAX_COUNT, n));
+            while (particles.length < n) particles.push(new Particle(particles.length));
+            while (particles.length > n) particles.pop();
+        }
+
+        function setMode(i) {
+            modeIdx = (i + MODES.length) % MODES.length;
+            modeBtn.textContent = 'MODE: ' + MODES[modeIdx];
+        }
+
+        function init() {
+            resize();
+            cx = width / 2; cy = height / 2;
+            setCount(width < 600 ? 220 : 400);
+            setMode(0);
+        }
+
+        // ---------- ввод ----------
+        const getPoint = (e) => (e.touches && e.touches.length ? e.touches[0] : e);
+
         const move = (e) => {
-            let nx = e.clientX || (e.touches && e.touches[0].clientX);
-            let ny = e.clientY || (e.touches && e.touches[0].clientY);
-            mouse.x = nx; mouse.y = ny;
-            cursor.style.left = nx + 'px';
-            cursor.style.top = ny + 'px';
+            const p = getPoint(e);
+            mouse.x = p.clientX; mouse.y = p.clientY;
+            cursor.style.left = p.clientX + 'px';
+            cursor.style.top = p.clientY + 'px';
+            cursor.style.opacity = 1;
+            lastInput = performance.now();
         };
 
         const press = (e) => {
             mouse.active = true;
-            colorIdx = (colorIdx + 1) % colors.length;
-            document.body.style.setProperty('--c', colors[colorIdx]);
+            colorIdx = (colorIdx + 1) % colorsHex.length;
+            document.body.style.setProperty('--c', colorsHex[colorIdx]);
             cursor.style.width = '75px';
             cursor.style.height = '75px';
-            if(e.type !== 'touchstart') move(e);
+            if (e.type !== 'touchstart') move(e);
+            lastInput = performance.now();
+            if (!calm) shockwave(mouse.x, mouse.y);
         };
 
         const release = () => {
@@ -128,43 +184,180 @@
             cursor.style.height = '35px';
         };
 
+        const leave = () => {
+            mouse.x = -1000; mouse.y = -1000;
+            cursor.style.opacity = 0;
+            release();
+        };
+
+        function shockwave(x, y) {
+            waves.push({ x, y, r: 0 });
+            for (const p of particles) {
+                const dx = p.x - x, dy = p.y - y;
+                const d = Math.hypot(dx, dy) || 1;
+                if (d < 300) {
+                    const s = (1 - d / 300) * 14;
+                    p.kx += dx / d * s;
+                    p.ky += dy / d * s;
+                }
+            }
+        }
+
+        const onBtn = (e) => e.target.closest && e.target.closest('#mode');
         window.addEventListener('mousemove', move);
-        window.addEventListener('mousedown', press);
+        window.addEventListener('mousedown', (e) => { if (!onBtn(e)) press(e); });
         window.addEventListener('mouseup', release);
-        window.addEventListener('touchstart', (e) => { move(e); press(e); e.preventDefault(); }, {passive: false});
+        document.documentElement.addEventListener('mouseleave', leave);
+        window.addEventListener('touchstart', (e) => {
+            if (e.target !== canvas) return;
+            move(e); press(e); e.preventDefault();
+        }, { passive: false });
         window.addEventListener('touchend', release);
-        window.addEventListener('touchmove', (e) => { move(e); e.preventDefault(); }, {passive: false});
+        window.addEventListener('touchmove', (e) => {
+            if (e.target !== canvas) return;
+            move(e); e.preventDefault();
+        }, { passive: false });
 
-        function animate() {
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.25)'; 
+        modeBtn.addEventListener('click', () => setMode(modeIdx + 1));
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'm' || e.key === 'M' || e.key === 'ь' || e.key === 'Ь') setMode(modeIdx + 1);
+            else if (e.key >= '1' && e.key <= '3') setMode(Number(e.key) - 1);
+        });
+
+        // ---------- автоподстройка качества ----------
+        function adapt() {
+            const n = particles.length;
+            if (fps < 50 && n > MIN_COUNT) {
+                setCount(Math.floor(n * 0.85));
+                ceiling = Math.min(ceiling, particles.length);
+            } else if (fps >= 57 && n < ceiling) {
+                setCount(Math.min(ceiling, Math.ceil(n * 1.1)));
+            }
+        }
+
+        // ---------- основной цикл ----------
+        function animate(now) {
+            const raw = now - lastTime;
+            lastTime = now;
+            F = Math.min(raw / 16.667, 3);
+            EASE = 1 - Math.pow(0.8, F);
+            DECAY = Math.pow(0.9, F);
+            const trail = 1 - Math.pow(0.75, F);
+
+            if (raw > 250) { frames = 0; fpsT = now; }   // вкладка была в фоне
+            else {
+                frames++;
+                if (now - fpsT >= 1000) { fps = Math.round(frames * 1000 / (now - fpsT)); frames = 0; fpsT = now; adapt(); }
+            }
+
+            // плавный переход цвета
+            const target = colorsRGB[colorIdx], k = 1 - Math.pow(0.92, F);
+            for (let c = 0; c < 3; c++) cur[c] += (target[c] - cur[c]) * k;
+            const rgb = (cur[0] | 0) + ',' + (cur[1] | 0) + ',' + (cur[2] | 0);
+
+            // фон со шлейфом
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.fillStyle = 'rgba(0,0,0,' + trail + ')';
             ctx.fillRect(0, 0, width, height);
-            pulse += 0.05;
+            ctx.globalCompositeOperation = 'lighter';   // свечение: яркости складываются
 
-            let cX = mouse.x < -500 ? width/2 + Math.cos(pulse*0.5)*50 : mouse.x;
-            let cY = mouse.y < -500 ? height/2 + Math.sin(pulse*0.5)*50 : mouse.y;
+            // центр: курсор или автопилот (восьмёрка)
+            pulse += 0.05 * F * motion;
+            auto = !mouse.active && (mouse.x < -500 || now - lastInput > 5000);
+            if (auto) {
+                const t = pulse * 0.2;
+                const tx = width / 2 + Math.sin(t) * width * 0.28;
+                const ty = height / 2 + Math.sin(t * 2) * height * 0.16;
+                const a = 1 - Math.pow(0.95, F);
+                cx += (tx - cx) * a; cy += (ty - cy) * a;
+            } else { cx = mouse.x; cy = mouse.y; }
 
-            particles.forEach(p => { p.update(cX, cY); p.draw(); });
+            const n = particles.length;
+            for (let i = 0; i < n; i++) particles[i].update(cx, cy);
 
-            ctx.lineWidth = 0.8;
-            for(let i = 0; i < particles.length; i++) {
-                for(let j = i + 1; j < particles.length; j++) {
-                    let d2 = (particles[i].x-particles[j].x)**2 + (particles[i].y-particles[j].y)**2;
-                    if(d2 < 6500) {
-                        ctx.strokeStyle = colors[colorIdx] + '35';
-                        ctx.beginPath();
-                        ctx.moveTo(particles[i].x, particles[i].y);
-                        ctx.lineTo(particles[j].x, particles[j].y);
-                        ctx.stroke();
+            // ударные волны
+            for (let w = waves.length - 1; w >= 0; w--) {
+                const wv = waves[w];
+                wv.r += 9 * F;
+                if (wv.r > 320) { waves.splice(w, 1); continue; }
+                ctx.strokeStyle = 'rgba(' + rgb + ',' + (0.6 * (1 - wv.r / 320)).toFixed(3) + ')';
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.arc(wv.x, wv.y, wv.r, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+
+            // точки: одна заливка
+            ctx.fillStyle = 'rgb(' + rgb + ')';
+            ctx.beginPath();
+            for (let i = 0; i < n; i++) {
+                const p = particles[i];
+                ctx.moveTo(p.x + 1.5, p.y);
+                ctx.arc(p.x, p.y, 1.5, 0, Math.PI * 2);
+            }
+            ctx.fill();
+
+            // сетка клеток: каждая частица сверяется только с соседями
+            head.fill(-1);
+            for (let i = 0; i < n; i++) {
+                const p = particles[i];
+                const gx = Math.max(0, Math.min(cols - 1, (p.x / LINK) | 0));
+                const gy = Math.max(0, Math.min(rows - 1, (p.y / LINK) | 0));
+                p.gx = gx; p.gy = gy;
+                const cell = gx + gy * cols;
+                next[i] = head[cell];
+                head[cell] = i;
+            }
+
+            // линии: три уровня яркости по расстоянию, по одному пути на уровень
+            const paths = [new Path2D(), new Path2D(), new Path2D()];
+            for (let i = 0; i < n; i++) {
+                const a = particles[i];
+                for (let oy = -1; oy <= 1; oy++) {
+                    const gy = a.gy + oy;
+                    if (gy < 0 || gy >= rows) continue;
+                    for (let ox = -1; ox <= 1; ox++) {
+                        const gx = a.gx + ox;
+                        if (gx < 0 || gx >= cols) continue;
+                        for (let j = head[gx + gy * cols]; j !== -1; j = next[j]) {
+                            if (j <= i) continue;
+                            const b = particles[j];
+                            const dx = a.x - b.x, dy = a.y - b.y;
+                            const d2 = dx * dx + dy * dy;
+                            if (d2 < LINK2) {
+                                const path = paths[d2 < LINK2 * 0.33 ? 0 : d2 < LINK2 * 0.66 ? 1 : 2];
+                                path.moveTo(a.x, a.y);
+                                path.lineTo(b.x, b.y);
+                            }
+                        }
                     }
                 }
             }
+            ctx.lineWidth = 0.8;
+            const alphas = [0.5, 0.3, 0.14];
+            for (let l = 0; l < 3; l++) {
+                ctx.strokeStyle = 'rgba(' + rgb + ',' + alphas[l] + ')';
+                ctx.stroke(paths[l]);
+            }
+
+            // живой HUD
+            if (now - hudT > 250) {
+                hudT = now;
+                hudBl.innerHTML = 'CORE: ' + MODES[modeIdx] + ' v.6<br>FPS: ' + (fps || '--') + '<br>NODES: ' + particles.length;
+                hudTr.innerHTML = 'THREAT: ZERO<br>VECTOR: ' + (auto ? 'AUTO' : 'MANUAL');
+            }
+
             requestAnimationFrame(animate);
         }
 
-        window.addEventListener('resize', init);
+        let resizeTimer;
+        window.addEventListener('resize', () => {
+            clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(resize, 150);
+        });
+
         init();
-        animate();
+        requestAnimationFrame(animate);
     </script>
 </body>
 </html>
-
